@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Love You Heart — Glowing & Animated</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #000000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Consolas", "Courier New", monospace;
+      cursor: pointer;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100dvh;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="heartCanvas"></canvas>
+
+  <script>
+    const canvas = document.getElementById("heartCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const PHRASE = "love you";
+
+    const COLORS = [
+      "#ff1e56",
+      "#ff3366",
+      "#ff4d79",
+      "#ff668c",
+      "#ff80a0",
+      "#e6194b",
+      "#ff1493",
+      "#ff99b3"
+    ];
+
+    let width = 0;
+    let height = 0;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    let rows = [];
+    let heartCenter = { x: 0, y: 0, scale: 1 };
+    let startTime = performance.now();
+    let ambientParticles = [];
+    let lightRays = [];
+    let pulseWave = 0;
+
+    function heartPoint(t, scale, cx, cy) {
+      const hx = 16 * Math.pow(Math.sin(t), 3);
+      const hy = -(
+        13 * Math.cos(t) -
+        5 * Math.cos(2 * t) -
+        2 * Math.cos(3 * t) -
+        Math.cos(4 * t)
+      );
+      return {
+        x: cx + hx * scale,
+        y: cy + hy * scale
+      };
+    }
+
+    function buildHeartRows(cx, cy, scale, rowStep) {
+      const poly = [];
+      const steps = 1080;
+      let minY = Infinity;
+      let maxY = -Infinity;
+
+      for (let i = 0; i < steps; i++) {
+        const t = (Math.PI * 2 * i) / steps;
+        const pt = heartPoint(t, scale, cx, cy);
+        poly.push(pt);
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+
+      const resultRows = [];
+      for (let y = minY + rowStep * 0.45; y <= maxY - rowStep * 0.25; y += rowStep) {
+        const xs = [];
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i];
+          const b = poly[(i + 1) % poly.length];
+          if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+            const x = a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x);
+            xs.push(x);
+          }
+        }
+        xs.sort((a, b) => a - b);
+
+        const spans = [];
+        for (let i = 0; i + 1 < xs.length; i += 2) {
+          const left = xs[i];
+          const right = xs[i + 1];
+          if (right - left > 10) {
+            spans.push([left, right]);
+          }
+        }
+
+        if (spans.length > 0) {
+          resultRows.push({ y, spans });
+        }
+      }
+
+      return resultRows;
+    }
+
+    function initEffects() {
+      ambientParticles = [];
+      const count = Math.min(95, Math.floor((width * height) / 14000));
+      for (let i = 0; i < count; i++) {
+        ambientParticles.push({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          r: Math.random() * 2.2 + 0.6,
+          vx: (Math.random() - 0.5) * 0.35,
+          vy: -Math.random() * 0.45 - 0.12,
+          alpha: Math.random() * 0.65 + 0.15,
+          phase: Math.random() * Math.PI * 2,
+          color: COLORS[i % COLORS.length]
+        });
+      }
+
+      lightRays = [];
+      const rayCount = 12;
+      for (let i = 0; i < rayCount; i++) {
+        lightRays.push({
+          angle: (Math.PI * 2 * i) / rayCount,
+          speed: (i % 2 === 0 ? 1 : -1) * (0.08 + (i % 3) * 0.03),
+          lengthFactor: 0.75 + (i % 4) * 0.14,
+          spread: 0.055 + (i % 3) * 0.02,
+          alpha: 0.045 + (i % 3) * 0.018,
+          color: i % 2 === 0 ? "#ff1e56" : "#ff668c"
+        });
+      }
+    }
+
+    function layoutHeart() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const minSide = Math.min(width, height);
+      const scale = minSide / 35;
+      const cx = width * 0.5;
+      const cy = height * 0.5 + scale * 1.1;
+      heartCenter = { x: cx, y: cy - scale * 1.5, scale };
+
+      const fontSize = Math.max(9, Math.min(15, Math.round(scale * 0.85)));
+      const rowStep = Math.max(10, Math.round(fontSize * 1.05));
+
+      ctx.font = `600 ${fontSize}px "Consolas", "Courier New", monospace`;
+      ctx.textBaseline = "middle";
+
+      const rawRows = buildHeartRows(cx, cy, scale, rowStep);
+      let wordCounter = 0;
+
+      rows = rawRows.map((row, rowIdx) => {
+        const items = [];
+        for (const [spanLeft, spanRight] of row.spans) {
+          const pad = 2;
+          const startX = spanLeft + pad;
+          const endX = spanRight - pad;
+          let cursorX = startX;
+          let safety = 0;
+
+          while (cursorX < endX - 6 && safety < 140) {
+            safety++;
+            wordCounter++;
+
+            const w = ctx.measureText(PHRASE).width;
+            const gap = Math.max(4, Math.round(fontSize * 0.45));
+            const color = COLORS[(rowIdx * 3 + wordCounter) % COLORS.length];
+
+            items.push({
+              text: PHRASE,
+              x: cursorX,
+              y: row.y,
+              maxRight: endX,
+              color,
+              fontSize,
+              phase: wordCounter * 0.37
+            });
+
+            cursorX += w + gap;
+            if (cursorX >= endX - 6) break;
+          }
+        }
+        return {
+          y: row.y,
+          items
+        };
+      });
+
+      initEffects();
+    }
+
+    function drawBackgroundGlowAndRays(nowSec, fillProgress) {
+      const { x: hx, y: hy, scale } = heartCenter;
+      const pulse = 1 + Math.sin(nowSec * 3.1) * 0.045 * fillProgress;
+      const maxRadius = Math.max(width, height) * 0.65;
+
+      // Soft radial aura behind the heart
+      const aura = ctx.createRadialGradient(hx, hy, scale * 2, hx, hy, maxRadius * pulse);
+      aura.addColorStop(0, `rgba(255, 30, 86, ${0.22 * fillProgress + 0.04})`);
+      aura.addColorStop(0.45, `rgba(230, 25, 75, ${0.09 * fillProgress})`);
+      aura.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+      ctx.save();
+      ctx.fillStyle = aura;
+      ctx.fillRect(0, 0, width, height);
+
+      // Rotating light rays radiating from the heart center
+      ctx.globalCompositeOperation = "lighter";
+      for (const ray of lightRays) {
+        const currentAngle = ray.angle + nowSec * ray.speed;
+        const rayLen = maxRadius * ray.lengthFactor * (0.45 + 0.55 * fillProgress) * pulse;
+        const rayAlpha = ray.alpha * (0.35 + 0.65 * fillProgress) * (0.75 + 0.25 * Math.sin(nowSec * 2.4 + ray.angle * 3));
+
+        const grad = ctx.createLinearGradient(
+          hx,
+          hy,
+          hx + Math.cos(currentAngle) * rayLen,
+          hy + Math.sin(currentAngle) * rayLen
+        );
+        grad.addColorStop(0, `rgba(255, 77, 121, ${rayAlpha * 1.4})`);
+        grad.addColorStop(0.55, `rgba(255, 30, 86, ${rayAlpha * 0.65})`);
+        grad.addColorStop(1, "rgba(255, 30, 86, 0)");
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(hx, hy);
+        ctx.arc(hx, hy, rayLen, currentAngle - ray.spread, currentAngle + ray.spread);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Click pulse ring animation
+      if (pulseWave > 0) {
+        const waveRadius = (1 - pulseWave) * maxRadius * 0.72 + scale * 3;
+        ctx.strokeStyle = `rgba(255, 128, 160, ${pulseWave * 0.55})`;
+        ctx.lineWidth = 2.2 * pulseWave;
+        ctx.beginPath();
+        ctx.arc(hx, hy, waveRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        pulseWave = Math.max(0, pulseWave - 0.018);
+      }
+
+      ctx.restore();
+    }
+
+    function drawAmbientSparks(nowSec, fillProgress) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+
+      for (const p of ambientParticles) {
+        p.x += p.vx + Math.sin(nowSec * 1.2 + p.phase) * 0.18;
+        p.y += p.vy;
+
+        if (p.y < -12) {
+          p.y = height + 12;
+          p.x = Math.random() * width;
+        }
+        if (p.x < -12) p.x = width + 12;
+        if (p.x > width + 12) p.x = -12;
+
+        const twinkle = 0.55 + 0.45 * Math.sin(nowSec * 3.6 + p.phase);
+        const alpha = p.alpha * twinkle * (0.35 + 0.65 * fillProgress);
+
+        ctx.globalAlpha = Math.max(0, Math.min(0.85, alpha));
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * 1.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 1.2));
+        ctx.fillStyle = "#ffc2d4";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    function render(now) {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, width, height);
+
+      const nowSec = now / 1000;
+      const elapsed = (now - startTime) / 1000;
+      const totalRows = Math.max(1, rows.length);
+      const duration = 12.0;
+      const progress = Math.min(1, elapsed / duration);
+      const activeRows = progress * totalRows;
+
+      drawBackgroundGlowAndRays(nowSec, progress);
+      drawAmbientSparks(nowSec, progress);
+
+      const heartBreath = 1 + Math.sin(nowSec * 3.1) * 0.014 * progress;
+      const { x: cx, y: cy } = heartCenter;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(heartBreath, heartBreath);
+      ctx.translate(-cx, -cy);
+
+      for (let r = 0; r < rows.length; r++) {
+        if (r > activeRows) break;
+
+        const row = rows[r];
+        const rowFill = Math.min(1, Math.max(0, activeRows - r));
+        if (rowFill <= 0) continue;
+
+        for (let j = 0; j < row.items.length; j++) {
+          const item = row.items[j];
+          const itemCount = Math.max(1, row.items.length);
+          const itemStart = j / itemCount;
+          const itemEnd = (j + 1) / itemCount;
+          const localProgress = Math.min(1, Math.max(0, (rowFill - itemStart) / Math.max(0.05, itemEnd - itemStart)));
+          if (localProgress <= 0) continue;
+
+          const visibleChars = Math.max(1, Math.ceil(item.text.length * localProgress));
+          const displayText = item.text.slice(0, visibleChars);
+          const shimmer = 0.85 + 0.15 * Math.sin(nowSec * 4.2 + item.phase);
+
+          ctx.save();
+          ctx.font = `600 ${item.fontSize}px "Consolas", "Courier New", monospace`;
+          ctx.textBaseline = "middle";
+          ctx.globalAlpha = shimmer;
+          ctx.fillStyle = item.color;
+          ctx.shadowColor = item.color;
+          ctx.shadowBlur = 7 * progress;
+
+          ctx.beginPath();
+          ctx.rect(
+            item.x - 1,
+            item.y - item.fontSize * 0.65,
+            Math.max(0, item.maxRight - item.x + 2),
+            item.fontSize * 1.3
+          );
+          ctx.clip();
+
+          ctx.fillText(displayText, item.x, item.y);
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+      requestAnimationFrame(render);
+    }
+
+    canvas.addEventListener("click", () => {
+      startTime = performance.now();
+      pulseWave = 1;
+    });
+
+    window.addEventListener("resize", layoutHeart);
+    layoutHeart();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
